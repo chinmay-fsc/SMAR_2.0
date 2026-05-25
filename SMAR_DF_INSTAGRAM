@@ -1,0 +1,81 @@
+function updateInstagramDataFromEmail() {
+  // --- CONFIGURATION ---
+  // The name of the sheet tab where data is stored
+  var SHEET_NAME = "BrandDFInstagram"; 
+  // Make sure this exactly matches the subject of the Supermetrics email
+  var EMAIL_SUBJECT = "Brand DF Supermatrix Data"; 
+  
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
+  
+  // Find unread emails with the specific subject that have attachments
+  var threads = GmailApp.search('subject:"' + EMAIL_SUBJECT + '" is:unread has:attachment');
+  
+  if (threads.length === 0) {
+    Logger.log("No new unread reports found.");
+    return;
+  }
+
+  // Get all existing data in the sheet to check for existing Post IDs
+  var existingData = sheet.getDataRange().getValues();
+  var postIdMap = {};
+  
+  // Build a dictionary of { "PostID" : RowNumber }
+  // We start at i = 1 to skip the header row. 
+  // existingData[i][0] looks at Column A (Post ID)
+  for (var i = 1; i < existingData.length; i++) {
+    var postId = String(existingData[i][0]).trim(); 
+    if (postId !== "") {
+      postIdMap[postId] = i + 1; // i + 1 gets the actual row number in the Sheet
+    }
+  }
+
+  // Process the emails
+  for (var t = 0; t < threads.length; t++) {
+    var messages = threads[t].getMessages();
+    
+    for (var m = 0; m < messages.length; m++) {
+      var message = messages[m];
+      
+      // Only process unread emails so we don't duplicate old data
+      if (message.isUnread()) {
+        var attachments = message.getAttachments();
+        
+        for (var a = 0; a < attachments.length; a++) {
+          var attachment = attachments[a];
+          
+          // Verify it's a CSV file
+          if (attachment.getName().indexOf(".csv") !== -1 || attachment.getContentType() === "text/csv") {
+            
+            // Parse the CSV data
+            var csvData = Utilities.parseCsv(attachment.getDataAsString());
+            
+            // Loop through CSV rows (skip header row r = 0)
+            for (var r = 1; r < csvData.length; r++) {
+              var csvRow = csvData[r];
+              
+              // Skip empty rows
+              if (!csvRow || csvRow.length === 0 || !csvRow[0]) continue; 
+              
+              var currentPostId = String(csvRow[0]).trim();
+              
+              if (postIdMap.hasOwnProperty(currentPostId)) {
+                // POST ID EXISTS: Update the existing row with all 10 columns
+                var existingRowNumber = postIdMap[currentPostId];
+                // getRange(row, column, numRows, numColumns)
+                sheet.getRange(existingRowNumber, 1, 1, csvRow.length).setValues([csvRow]);
+              } else {
+                // NEW POST ID: Append a new row with all 10 columns to the bottom
+                sheet.appendRow(csvRow);
+                // Add the new ID to the map so we don't duplicate it within the same run
+                postIdMap[currentPostId] = sheet.getLastRow(); 
+              }
+            }
+          }
+        }
+        // Mark the email as read after processing
+        message.markRead();
+      }
+    }
+  }
+  Logger.log("Update Complete! All 10 columns processed.");
+}
